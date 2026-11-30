@@ -1,7 +1,10 @@
+import java.util.ArrayList;
 import java.util.List;
 
-import org.joml.Vector3f; // This import is crucial!
-import org.joml.Vector4f;    // This one too!
+import org.joml.Vector3f;
+import voxelgame.core.BlockStore;
+import voxelgame.core.Collision;
+import voxelgame.physics.AABB;
 
 public class ItemEntity {
     public Vector3f position;
@@ -12,28 +15,32 @@ public class ItemEntity {
     // Size of the item (it's small, 0.25 blocks wide)
     private float size = 0.25f;
 
+    // Reused per check so collision makes no garbage.
+    private final AABB box = new AABB();
+    private final AABB region = new AABB();
+    private final List<AABB> pool = new ArrayList<>();
+
     public ItemEntity(Vector3f pos, Vector3f vel, int type) {
         this.position = new Vector3f(pos);
         this.velocity = new Vector3f(vel);
         this.type = type;
     }
 
-    // THIS is the method your error is looking for
-    public void update(float delta, List<Vector4f> worldBlocks) {
+    public void update(float delta, BlockStore store) {
         // 1. Apply Gravity
         velocity.y -= 20.0f * delta;
         if (pickupDelay > 0) pickupDelay -= delta;
 
         // 2. Move X and Check Collision
         position.x += velocity.x * delta;
-        if (checkCollision(worldBlocks)) {
+        if (checkCollision(store)) {
             position.x -= velocity.x * delta; // Undo move
             velocity.x *= -0.5f; // Bounce off wall slightly
         }
 
         // 3. Move Y and Check Collision
         position.y += velocity.y * delta;
-        if (checkCollision(worldBlocks)) {
+        if (checkCollision(store)) {
             position.y -= velocity.y * delta; // Undo move
             velocity.y = 0; // Stop falling
             
@@ -44,26 +51,20 @@ public class ItemEntity {
 
         // 4. Move Z and Check Collision
         position.z += velocity.z * delta;
-        if (checkCollision(worldBlocks)) {
+        if (checkCollision(store)) {
             position.z -= velocity.z * delta; // Undo move
             velocity.z *= -0.5f; // Bounce off wall
         }
     }
 
-    // Simple AABB Collision Check
-    private boolean checkCollision(List<Vector4f> blocks) {
-        // Check if our small bounding box overlaps any block
-        // Item Box: [pos.x - size/2] to [pos.x + size/2]
-        
-        for (Vector4f block : blocks) {
-            // Check overlaps on all 3 axes
-            boolean xOverlap = position.x + size/2 > block.x - 0.5f && position.x - size/2 < block.x + 0.5f;
-            boolean yOverlap = position.y + size/2 > block.y - 0.5f && position.y - size/2 < block.y + 0.5f;
-            boolean zOverlap = position.z + size/2 > block.z - 0.5f && position.z - size/2 < block.z + 0.5f;
-
-            if (xOverlap && yOverlap && zOverlap) {
-                return true; 
-            }
+    /** True if the item's 0.25 cube overlaps any block's collision shape. */
+    private boolean checkCollision(BlockStore store) {
+        float h = size / 2;
+        box.set(position.x - h, position.y - h, position.z - h, position.x + h, position.y + h, position.z + h);
+        region.set(box.minX - 1, box.minY - 1, box.minZ - 1, box.maxX + 1, box.maxY + 1, box.maxZ + 1);
+        int n = Collision.collect(store, region, pool, 0);
+        for (int i = 0; i < n; i++) {
+            if (pool.get(i).intersects(box)) return true;
         }
         return false;
     }

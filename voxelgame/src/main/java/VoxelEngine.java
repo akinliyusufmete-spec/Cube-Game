@@ -1,13 +1,14 @@
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
-import org.joml.Vector4f;
 import voxelgame.core.BlockData;
+import voxelgame.core.BlockStore;
+import voxelgame.core.Cell;
+import voxelgame.core.Cells;
+import voxelgame.core.Models;
 import static org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MAJOR;
 import static org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MINOR;
 import static org.lwjgl.glfw.GLFW.GLFW_CURSOR;
@@ -69,10 +70,8 @@ public class VoxelEngine {
     private long window;
     private static final int WIDTH = 1000, HEIGHT = 800;
     
-    private List<Vector4f> blocks = new ArrayList<>();
+    private final BlockStore store = new BlockStore();
     private List<ItemEntity> droppedItems = new ArrayList<>();
-    
-    private Map<Vector3f, Boolean> doorStates = new HashMap<>();
 
     private Inventory inventory = new Inventory();
     private boolean isInventoryOpen = false;
@@ -104,7 +103,7 @@ public class VoxelEngine {
         
         // Floor
         for(int x = -8; x < 8; x++) {
-            for(int z = -8; z < 8; z++) blocks.add(new Vector4f(x, -2, z, 0));
+            for(int z = -8; z < 8; z++) store.set(x, -2, z, 0, 0);
         }
     }
 
@@ -158,7 +157,7 @@ public class VoxelEngine {
             float delta = time - lastFrame;
             lastFrame = time;
 
-            String title = String.format("Pos: %d %d %d", (int)camera.position.x, (int)camera.position.y, (int)camera.position.z);
+            String title = String.format("Pos: %d %d %d", Cells.cellOf(camera.position.x), Cells.cellOf(camera.position.y), Cells.cellOf(camera.position.z));
             glfwSetWindowTitle(window, title);
 
             if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS && time - lastToggle > 0.3f) {
@@ -183,7 +182,7 @@ public class VoxelEngine {
             }
 
             if (!isInventoryOpen) {
-                camera.update(window, delta, blocks);
+                camera.update(window, delta, store);
                 for(int i=0; i<8; i++) if(glfwGetKey(window, GLFW_KEY_1 + i) == GLFW_PRESS) selectedSlot = i;
                 
                 if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_2) == GLFW_PRESS && time - lastClick > 0.2f) { 
@@ -191,12 +190,10 @@ public class VoxelEngine {
                     Vector3f hitBlock = raycast(camera, false);
 
                     if (hitBlock != null) {
-                        for(Vector4f b : blocks) {
-                            if (b.w == 9 && (int)b.x == (int)hitBlock.x && (int)b.y == (int)hitBlock.y && (int)b.z == (int)hitBlock.z) {
-                                toggleDoor(b.x, b.y, b.z, !doorStates.getOrDefault(new Vector3f(b.x, b.y, b.z), false));
-                                lastClick = time;
-                                break;
-                            }
+                        int hx = Cells.cellOf(hitBlock.x), hy = Cells.cellOf(hitBlock.y), hz = Cells.cellOf(hitBlock.z);
+                        if (store.id(hx, hy, hz) == Models.DOOR_ID) {
+                            toggleDoor(hx, hy, hz, !Models.doorOpen(store.meta(hx, hy, hz)));
+                            lastClick = time;
                         }
                     }
 
@@ -212,14 +209,17 @@ public class VoxelEngine {
                         if (!collides) {
                             ItemStack stack = inventory.items[selectedSlot];
                             if (stack != null) {
+                                int px = Cells.cellOf(pos.x), py = Cells.cellOf(pos.y), pz = Cells.cellOf(pos.z);
                                 if (stack.type == 9) {
-                                    blocks.add(new Vector4f(pos.x, pos.y, pos.z, 9));
-                                    blocks.add(new Vector4f(pos.x, pos.y + 1, pos.z, 9));
-                                    doorStates.put(new Vector3f(pos.x, pos.y, pos.z), false);
-                                    doorStates.put(new Vector3f(pos.x, pos.y + 1, pos.z), false);
-                                    inventory.consume(selectedSlot);
+                                    // Closed door: lower half meta 0, upper half flagged DOOR_UPPER.
+                                    // Only placed when the upper cell is free, so no block is overwritten.
+                                    if (store.isAir(px, py + 1, pz)) {
+                                        store.set(px, py, pz, 9, 0);
+                                        store.set(px, py + 1, pz, 9, Models.DOOR_UPPER);
+                                        inventory.consume(selectedSlot);
+                                    }
                                 } else {
-                                    blocks.add(new Vector4f(pos, stack.type));
+                                    store.set(px, py, pz, stack.type, 0);
                                     inventory.consume(selectedSlot);
                                 }
                             }
@@ -231,25 +231,15 @@ public class VoxelEngine {
                 if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_1) == GLFW_PRESS && time - lastClick > 0.2f) { 
                     Vector3f pos = raycast(camera, false);
                     if (pos != null) {
-                        for(int i=0; i<blocks.size(); i++) {
-                             Vector4f b = blocks.get(i);
-                             if((int)b.x == (int)pos.x && (int)b.y == (int)pos.y && (int)b.z == (int)pos.z) {
-                                 droppedItems.add(new ItemEntity(new Vector3f(b.x, b.y, b.z), new Vector3f(0,2,0), (int)b.w));
-                                 if (b.w == 9) { // Door half breakage
-                                     for(int j=0; j<blocks.size(); j++) {
-                                         Vector4f o = blocks.get(j);
-                                         if (i!=j && o.w == 9 && (int)o.x == (int)b.x && (int)o.z == (int)b.z && Math.abs((int)o.y - (int)b.y) == 1) {
-                                             blocks.remove(j);
-                                             doorStates.remove(new Vector3f(o.x, o.y, o.z));
-                                             if (j < i) i--;
-                                             break;
-                                         }
-                                     }
-                                 }
-                                 blocks.remove(i); 
-                                 doorStates.remove(new Vector3f(b.x, b.y, b.z));
-                                 break; 
-                             }
+                        int bx = Cells.cellOf(pos.x), by = Cells.cellOf(pos.y), bz = Cells.cellOf(pos.z);
+                        int id = store.id(bx, by, bz);
+                        if (id != BlockStore.AIR) {
+                            droppedItems.add(new ItemEntity(new Vector3f(bx, by, bz), new Vector3f(0,2,0), id));
+                            if (id == Models.DOOR_ID) { // Door half breakage: remove the other half too
+                                int otherY = Models.doorUpper(store.meta(bx, by, bz)) ? by - 1 : by + 1;
+                                if (store.id(bx, otherY, bz) == Models.DOOR_ID) store.remove(bx, otherY, bz);
+                            }
+                            store.remove(bx, by, bz);
                         }
                     }
                     lastClick = time;
@@ -267,7 +257,7 @@ public class VoxelEngine {
             Iterator<ItemEntity> it = droppedItems.iterator();
             while(it.hasNext()) {
                 ItemEntity item = it.next();
-                item.update(delta, blocks);
+                item.update(delta, store);
                 if (item.pickupDelay <= 0 && item.position.distance(camera.position) < 2.0f) {
                     if (inventory.add(item.type)) it.remove(); 
                 }
@@ -285,24 +275,24 @@ public class VoxelEngine {
 
                 glBindVertexArray(vao);
                 
-                for(Vector4f b : blocks) {
-                    int id = (int)b.w;
+                for(Cell b : store.cells()) {
+                    int id = store.id(b.x(), b.y(), b.z());
                     BlockData.Block info = BlockData.get(id);
                     float brightness = 0.7f;
                     if (id == 8) brightness = 1.0f; 
                     else {
-                        for(Vector4f check : blocks) {
-                            if (check.w == 8) {
-                                float dist = new Vector3f(b.x, b.y, b.z).distance(new Vector3f(check.x, check.y, check.z));
+                        for(Cell check : store.cells()) {
+                            if (store.id(check.x(), check.y(), check.z()) == 8) {
+                                float dist = new Vector3f(b.x(), b.y(), b.z()).distance(new Vector3f(check.x(), check.y(), check.z()));
                                 if (dist < 6.0f) { brightness = 1.0f; break; }
                             }
                         }
                     }
                     shader.setUniform("colorTint", brightness, brightness, brightness, 1.0f);
 
-                    model.identity().translate(b.x, b.y, b.z);
+                    model.identity().translate(b.x(), b.y(), b.z());
                     if (id == 9) {
-                         if (doorStates.getOrDefault(new Vector3f(b.x, b.y, b.z), false)) {
+                         if (Models.doorOpen(store.meta(b.x(), b.y(), b.z()))) {
                              model.translate(-0.45f, 0, 0.45f).rotate((float)Math.toRadians(90), 0, 1, 0);
                          }
                          model.scale(0.15f, 1.0f, 1.0f);
@@ -356,11 +346,12 @@ public class VoxelEngine {
         }
     }
 
-    private void toggleDoor(float x, float y, float z, boolean open) {
-        for(Vector4f b : blocks) {
-            if (b.w == 9 && (int)b.x == (int)x && (int)b.z == (int)z && Math.abs((int)b.y - (int)y) <= 1) {
-                doorStates.put(new Vector3f(b.x, b.y, b.z), open);
-            }
+    /** Sets the open bit on the door cells in this column within one cell of y, keeping their other meta bits. */
+    private void toggleDoor(int x, int y, int z, boolean open) {
+        for (int cy = y - 1; cy <= y + 1; cy++) {
+            if (store.id(x, cy, z) != Models.DOOR_ID) continue;
+            int meta = store.meta(x, cy, z);
+            store.set(x, cy, z, Models.DOOR_ID, open ? meta | Models.DOOR_OPEN : meta & ~Models.DOOR_OPEN);
         }
     }
 
@@ -386,15 +377,13 @@ public class VoxelEngine {
         Vector3f rayDir = cam.getDirection();
         for(float d = 0; d < 6.0f; d += 0.05f) {
             Vector3f point = new Vector3f(rayStart).add(new Vector3f(rayDir).mul(d));
-            int bx = Math.round(point.x), by = Math.round(point.y), bz = Math.round(point.z);
-            for(Vector4f block : blocks) {
-                if((int)block.x == bx && (int)block.y == by && (int)block.z == bz) {
-                    if (placing) {
-                         Vector3f prev = new Vector3f(rayStart).add(new Vector3f(rayDir).mul(d - 0.05f));
-                         return new Vector3f(Math.round(prev.x), Math.round(prev.y), Math.round(prev.z));
-                    }
-                    return new Vector3f(block.x, block.y, block.z);
+            int bx = Cells.cellOf(point.x), by = Cells.cellOf(point.y), bz = Cells.cellOf(point.z);
+            if (!store.isAir(bx, by, bz)) {
+                if (placing) {
+                     Vector3f prev = new Vector3f(rayStart).add(new Vector3f(rayDir).mul(d - 0.05f));
+                     return new Vector3f(Cells.cellOf(prev.x), Cells.cellOf(prev.y), Cells.cellOf(prev.z));
                 }
+                return new Vector3f(bx, by, bz);
             }
         }
         return null;

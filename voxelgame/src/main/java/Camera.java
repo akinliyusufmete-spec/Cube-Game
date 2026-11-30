@@ -1,8 +1,11 @@
+import java.util.ArrayList;
 import java.util.List;
 
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
-import org.joml.Vector4f;
+import voxelgame.core.BlockStore;
+import voxelgame.core.Collision;
+import voxelgame.physics.AABB;
 import static org.lwjgl.glfw.GLFW.GLFW_CURSOR;
 import static org.lwjgl.glfw.GLFW.GLFW_CURSOR_DISABLED;
 import static org.lwjgl.glfw.GLFW.GLFW_KEY_A;
@@ -27,6 +30,14 @@ public class Camera {
     private float playerWidth = 0.3f;
     private float playerHeight = 1.8f;
 
+    /** True only while the last downward move was blocked; a ceiling bump does not count. */
+    public boolean onGround = false;
+
+    // Reused per check so collision makes no garbage.
+    private final AABB body = new AABB();
+    private final AABB region = new AABB();
+    private final List<AABB> pool = new ArrayList<>();
+
     private float yaw = -90.0f;
     private float pitch = 0.0f;
     private boolean firstMouse = true;
@@ -45,7 +56,7 @@ public class Camera {
         return yaw;
     }
 
-    public void update(long window, float deltaTime, List<Vector4f> blocks) {
+    public void update(long window, float deltaTime, BlockStore store) {
         // 1. ROTATION
         double[] xpos = new double[1]; double[] ypos = new double[1];
         glfwGetCursorPos(window, xpos, ypos);
@@ -78,32 +89,41 @@ public class Camera {
 
         // Move X and check collision
         position.x += moveDir.x;
-        if(checkCollision(blocks)) position.x -= moveDir.x;
+        if(checkCollision(store)) position.x -= moveDir.x;
 
         // Move Z and check collision
         position.z += moveDir.z;
-        if(checkCollision(blocks)) position.z -= moveDir.z;
+        if(checkCollision(store)) position.z -= moveDir.z;
 
         // 3. GRAVITY & JUMP
         verticalVelocity += gravity * deltaTime;
         position.y += verticalVelocity * deltaTime;
         
-        if (checkCollision(blocks)) {
+        if (checkCollision(store)) {
             position.y -= verticalVelocity * deltaTime;
+            onGround = verticalVelocity < 0; // only a blocked fall lands us; a ceiling bump does not
             verticalVelocity = 0;
-            if (glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
-                verticalVelocity = jumpStrength;
-            }
+        } else {
+            onGround = false;
+        }
+        if (onGround && glfwGetKey(window, GLFW_KEY_SPACE) == GLFW_PRESS) {
+            verticalVelocity = jumpStrength;
         }
     }
-    
-    private boolean checkCollision(List<Vector4f> blocks) {
-        for(Vector4f block : blocks) {
-            boolean xOverlap = position.x + playerWidth > block.x - 0.5f && position.x - playerWidth < block.x + 0.5f;
-            boolean zOverlap = position.z + playerWidth > block.z - 0.5f && position.z - playerWidth < block.z + 0.5f;
-            boolean yOverlap = position.y > block.y - 0.5f && (position.y - playerHeight) < block.y + 0.5f;
 
-            if (xOverlap && yOverlap && zOverlap) return true;
+    /** Fills {@code out} with the player's body: half-width 0.3, 1.8 tall, eye (position.y) at the top. */
+    public AABB bodyBox(AABB out) {
+        return out.set(position.x - playerWidth, position.y - playerHeight, position.z - playerWidth,
+                       position.x + playerWidth, position.y, position.z + playerWidth);
+    }
+
+    /** True if the body overlaps any block's collision shape near it. */
+    private boolean checkCollision(BlockStore store) {
+        bodyBox(body);
+        region.set(body.minX - 1, body.minY - 1, body.minZ - 1, body.maxX + 1, body.maxY + 1, body.maxZ + 1);
+        int n = Collision.collect(store, region, pool, 0);
+        for (int i = 0; i < n; i++) {
+            if (pool.get(i).intersects(body)) return true;
         }
         return false;
     }
