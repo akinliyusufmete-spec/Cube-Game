@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -38,10 +39,16 @@ class ShaderSourceTest {
         assumeTrue(validator != null, "glslangValidator not installed");
         Path file = dir.resolve(fileName);
         Files.writeString(file, source, StandardCharsets.UTF_8);
+        // Output goes to a file, so the process can never block on a full pipe and the timeout
+        // below can really fire. A binary that cannot start throws here and fails the test.
+        Path log = dir.resolve(fileName + ".log");
         Process p = new ProcessBuilder(validator, "-S", stage, file.toString())
-                .redirectErrorStream(true).start();
-        String output = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assumeTrue(p.waitFor(30, TimeUnit.SECONDS), "glslangValidator timed out");
+                .redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        if (!p.waitFor(30, TimeUnit.SECONDS)) {
+            p.destroyForcibly();
+            fail("glslangValidator did not finish within 30 s");
+        }
+        String output = Files.readString(log, StandardCharsets.UTF_8);
         assertEquals(0, p.exitValue(), output);
     }
 

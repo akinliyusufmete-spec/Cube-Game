@@ -58,4 +58,18 @@ class TorchesTest {
         Torches.collectDependents(s, 0, 0, 0, out);
         assertTrue(out.isEmpty());
     }
+    @Test void neighbouringTorchesHangingOnOtherBlocksAreNotCollected() {
+        BlockStore s = new BlockStore();
+        s.set(0, 0, 0, 5, 0);                                  // block A, the one broken
+        s.set(0, 1, 0, 8, Models.TORCH_WALL_EAST);             // above A, but its wall is (-1,1,0)
+        s.set(1, 0, 0, 8, Models.TORCH_FLOOR);                 // beside A, but stands on (1,-1,0)
+        s.set(0, 0, 1, 8, Models.TORCH_WALL_NORTH);            // beside A, but its wall is (0,0,2)
+        s.set(-1, 0, 0, 8, Models.TORCH_WALL_WEST);            // hangs on A (wall at +x)
+        s.set(0, 0, -1, 8, Models.TORCH_WALL_NORTH);           // hangs on A (wall at +z)
+        List<Cell> out = new ArrayList<>();
+        Torches.collectDependents(s, 0, 0, 0, out);
+        assertEquals(2, out.size(), out.toString());
+        assertTrue(out.contains(new Cell(-1, 0, 0)), out.toString());
+        assertTrue(out.contains(new Cell(0, 0, -1)), out.toString());
+    }
 }
