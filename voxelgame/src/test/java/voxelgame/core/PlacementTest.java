@@ -25,7 +25,7 @@ class PlacementTest {
         Vector3f push = new Vector3f();
         assertTrue(Placement.tryPlace(s, 5, 0, 0, -1, 0, body(0, 0.4f, 0), push));
         assertEquals(5, s.id(0, -1, 0));
-        assertEquals(0.9f, push.y, 1e-5f);
+        assertEquals(0.9f + PushOut.SKIN, push.y, 1e-5f);
     }
 
     @Test void refusesAndPlacesNothingWhenThePlayerCannotBeFreed() {  // Review Focus 1

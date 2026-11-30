@@ -25,14 +25,14 @@ class PushOutTest {
         assertTrue(PushOut.resolve(body(0, 0.4f, 0), s, d));
         assertEquals(0f, d.x, 1e-6f);
         assertEquals(0f, d.z, 1e-6f);
-        assertEquals(0.9f, d.y, 1e-5f);                      // feet -1.4 -> block top -0.5
+        assertEquals(0.9f + PushOut.SKIN, d.y, 1e-5f);       // feet -1.4 -> block top -0.5, plus the skin
     }
     @Test void feetRuleWinsEvenWhenSidewaysIsShorter() {     // scenario 1, spec 8.8
         BlockStore s = new BlockStore();
         s.set(0, -1, 0, 5, 0);
         Vector3f d = new Vector3f();
         assertTrue(PushOut.resolve(body(0.75f, 0.4f, 0), s, d)); // 0.05 sideways would clear it
-        assertEquals(0.9f, d.y, 1e-5f);
+        assertEquals(0.9f + PushOut.SKIN, d.y, 1e-5f);
         assertEquals(0f, d.x, 1e-6f);
     }
     @Test void blockAtHeadHeightPushesTheShortestWaySideways() {
@@ -40,7 +40,7 @@ class PushOutTest {
         s.set(1, 0, 0, 5, 0);                                // spans x 0.5..1.5, above the feet
         Vector3f d = new Vector3f();
         assertTrue(PushOut.resolve(body(0.3f, 0.4f, 0), s, d));
-        assertEquals(-0.1f, d.x, 1e-5f);
+        assertEquals(-0.1f - PushOut.SKIN, d.x, 1e-5f);
         assertEquals(0f, d.y, 1e-6f);
     }
     @Test void neverPushesDown() {
@@ -74,7 +74,7 @@ class PushOutTest {
         assertTrue(PushOut.resolve(body(0, 0.4f, 0), s, d));
         assertEquals(0f, d.x, 1e-6f);
         assertEquals(0f, d.y, 1e-6f);
-        assertEquals(-0.8f, d.z, 1e-5f);
+        assertEquals(-0.8f - PushOut.SKIN, d.z, 1e-5f);
     }
 
     @Test void bodyIsNotMutated() {
