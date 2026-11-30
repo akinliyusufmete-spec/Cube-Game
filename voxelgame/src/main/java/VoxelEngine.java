@@ -8,7 +8,7 @@ import voxelgame.core.BlockData;
 import voxelgame.core.BlockStore;
 import voxelgame.core.Cell;
 import voxelgame.core.Cells;
-import voxelgame.core.Collision;
+import voxelgame.core.Doors;
 import voxelgame.core.Models;
 import voxelgame.core.Placement;
 import voxelgame.core.PushOut;
@@ -88,7 +88,6 @@ public class VoxelEngine {
     /** Scratch state for placement and push-out; game-loop thread only. */
     private final AABB bodyScratch = new AABB();
     private final Vector3f pushScratch = new Vector3f();
-    private final List<AABB> doorPool = new ArrayList<>();
 
     private boolean thirdPerson = false;
     private float lastF5 = 0.0f;
@@ -208,7 +207,7 @@ public class VoxelEngine {
                     RayHit hit = castFromEye(camera);
                     if (hit != null) {
                         if (store.id(hit.x(), hit.y(), hit.z()) == Models.DOOR_ID) {
-                            toggleDoor(hit.x(), hit.y(), hit.z(), !Models.doorOpen(store.meta(hit.x(), hit.y(), hit.z())));
+                            Doors.toggle(store, hit.x(), hit.y(), hit.z());
                         } else if (hit.face() != null && store.isAir(hit.adjX(), hit.adjY(), hit.adjZ())) {
                             placeSelected(camera, hit);
                         }
@@ -225,12 +224,10 @@ public class VoxelEngine {
                             // Torches hanging on this block go with it; collect before removing.
                             List<Cell> dependents = new ArrayList<>();
                             Torches.collectDependents(store, bx, by, bz, dependents);
+                            // One item per block; a door drops one item for both halves.
                             droppedItems.add(new ItemEntity(new Vector3f(bx, by, bz), new Vector3f(0,2,0), id));
-                            if (id == Models.DOOR_ID) { // Door half breakage: remove the other half too
-                                int otherY = Models.doorUpper(store.meta(bx, by, bz)) ? by - 1 : by + 1;
-                                if (store.id(bx, otherY, bz) == Models.DOOR_ID) store.remove(bx, otherY, bz);
-                            }
-                            store.remove(bx, by, bz);
+                            if (id == Models.DOOR_ID) Doors.breakBoth(store, bx, by, bz);
+                            else store.remove(bx, by, bz);
                             for (Cell t : dependents) { // one torch item per torch, at its own cell
                                 store.remove(t.x(), t.y(), t.z());
                                 droppedItems.add(new ItemEntity(new Vector3f(t.x(), t.y(), t.z()), new Vector3f(0,2,0), Models.TORCH_ID));
@@ -341,15 +338,6 @@ public class VoxelEngine {
         }
     }
 
-    /** Sets the open bit on the door cells in this column within one cell of y, keeping their other meta bits. */
-    private void toggleDoor(int x, int y, int z, boolean open) {
-        for (int cy = y - 1; cy <= y + 1; cy++) {
-            if (store.id(x, cy, z) != Models.DOOR_ID) continue;
-            int meta = store.meta(x, cy, z);
-            store.set(x, cy, z, Models.DOOR_ID, open ? meta | Models.DOOR_OPEN : meta & ~Models.DOOR_OPEN);
-        }
-    }
-
     private int getSlotAtMouse(float mx, float my, int width, int height) {
         float invY = height - my;
         int slotSize = 40, gap = 5;
@@ -384,7 +372,8 @@ public class VoxelEngine {
         ItemStack stack = inventory.items[selectedSlot];
         if (stack == null) return;
         if (stack.type == Models.DOOR_ID) {
-            if (placeDoor(camera, x, y, z)) inventory.consume(selectedSlot);
+            camera.bodyBox(bodyScratch);
+            if (Doors.tryPlace(store, x, y, z, camera.getYaw(), bodyScratch)) inventory.consume(selectedSlot);
             return;
         }
         int meta = 0;
@@ -397,25 +386,6 @@ public class VoxelEngine {
             inventory.consume(selectedSlot);
             applyPush(camera, pushScratch);
         }
-    }
-
-    /**
-     * Interim two-cell door placement (Task 9 replaces it): closed lower half at (x, y, z), upper
-     * half flagged DOOR_UPPER above it. Refused, leaving the world unchanged, when the upper cell
-     * is taken or either half would overlap the player.
-     */
-    private boolean placeDoor(Camera camera, int x, int y, int z) {
-        if (!store.isAir(x, y, z) || !store.isAir(x, y + 1, z)) return false;
-        camera.bodyBox(bodyScratch);
-        int before = Collision.collect(store, bodyScratch, doorPool, 0);
-        store.set(x, y, z, Models.DOOR_ID, 0);
-        store.set(x, y + 1, z, Models.DOOR_ID, Models.DOOR_UPPER);
-        if (Collision.collect(store, bodyScratch, doorPool, 0) > before) {
-            store.remove(x, y, z);
-            store.remove(x, y + 1, z);
-            return false;
-        }
-        return true;
     }
 
     /** Moves the camera by a push-out displacement, cancelling a fall when the push lifts it. */
