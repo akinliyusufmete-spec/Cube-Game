@@ -1,3 +1,5 @@
+import voxelgame.core.BlockData;
+
 public class Inventory {
     public ItemStack[] items = new ItemStack[32];
     public ItemStack draggingItem = null; // Object instead of int
