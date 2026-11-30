@@ -102,6 +102,23 @@ class RayTest {
         assertEquals(0, h.adjZ());
     }
 
+    @Test void anEyeInsideAPassableWallTorchSeesWhatLiesBeyondIt() {
+        BlockStore s = new BlockStore();
+        s.set(-1, 0, 0, 5, 0);                                             // the wall
+        s.set(0, 0, 0, 8, Models.TORCH_WALL_EAST);                         // sticks out 6/16 toward +x
+        s.set(3, 0, 0, 5, 0);                                              // the stone aimed at
+        RayHit h = Ray.cast(s, -0.4f, 0, 0, 1, 0, 0, 6);                   // eye inside the torch box
+        assertNotNull(h);
+        assertEquals(3, h.x());
+        assertEquals(Face.WEST, h.face());
+        assertEquals(2.9f, h.distance(), 1e-4f);
+        RayHit back = Ray.cast(s, -0.4f, 0, 0, -1, 0, 0, 6);               // looking at the wall
+        assertNotNull(back);
+        assertEquals(-1, back.x());
+        assertEquals(Face.EAST, back.face());
+        assertEquals(0.1f, back.distance(), 1e-4f);
+    }
+
     @Test void startingInTheCellButOutsideAThinShapeDoesNotCountAsInside() {
         BlockStore s = new BlockStore();
         s.set(0, 0, 0, 8, Models.TORCH_FLOOR);

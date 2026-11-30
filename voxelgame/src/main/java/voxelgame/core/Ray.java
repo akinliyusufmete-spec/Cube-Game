@@ -21,7 +21,9 @@ public final class Ray {
     /**
      * Casts a ray from (ox, oy, oz) along (dx, dy, dz) and returns the nearest selection-box hit
      * within {@code maxDist}, or null if there is none. The direction need not be normalised;
-     * distances are in world units. A ray that begins inside a shape reports face null, distance 0.
+     * distances are in world units. A ray that begins inside a solid block's shape reports face
+     * null, distance 0. A ray that begins inside a non-solid shape (a passable torch the eye is
+     * pressed into) ignores that shape and goes on to whatever lies beyond it.
      */
     public static RayHit cast(BlockStore store, float ox, float oy, float oz,
                               float dx, float dy, float dz, float maxDist) {
@@ -48,12 +50,13 @@ public final class Ray {
             int id = store.id(x, y, z);
             if (id != BlockStore.AIR) {
                 List<BlockBox> boxes = Models.selection(id, store.meta(x, y, z));
+                boolean skipInside = !BlockData.get(id).isSolid;  // id is not AIR here
                 float bestT = Float.POSITIVE_INFINITY;
                 Face bestFace = null;
                 boolean hit = false;
                 for (int i = 0, n = boxes.size(); i < n; i++) {
                     BlockModel.worldBox(boxes.get(i), x, y, z, box);
-                    if (slab(box, ox, oy, oz, dx, dy, dz, maxDist, probe) && probe.t < bestT) {
+                    if (slab(box, ox, oy, oz, dx, dy, dz, maxDist, skipInside, probe) && probe.t < bestT) {
                         bestT = probe.t;
                         bestFace = probe.face;
                         hit = true;
@@ -71,10 +74,11 @@ public final class Ray {
     /**
      * Slab test of the unit-direction ray against {@code b}. On a hit within {@code maxDist}
      * fills {@code out} with the entry distance and face (face null and distance 0 when the
-     * origin is inside the box) and returns true.
+     * origin is inside the box) and returns true. With {@code skipInside} a box the origin is
+     * inside counts as a miss.
      */
     private static boolean slab(AABB b, float ox, float oy, float oz, float dx, float dy, float dz,
-                                float maxDist, Probe out) {
+                                float maxDist, boolean skipInside, Probe out) {
         float tmin = Float.NEGATIVE_INFINITY, tmax = Float.POSITIVE_INFINITY;
         Face face = null;
         for (int a = 0; a < 3; a++) {
@@ -96,6 +100,7 @@ public final class Ray {
         }
         if (tmax < 0 || tmin > maxDist) return false;
         if (tmin < 0) {
+            if (skipInside) return false;
             out.t = 0;
             out.face = null;
         } else {
