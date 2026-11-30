@@ -27,6 +27,7 @@ public final class BlockStore {
     private final Map<Cell, Integer> blocks = new HashMap<>();
     private boolean boundsSet;
     private int minX, maxX, minY, maxY, minZ, maxZ;
+    private long version;
 
     /** Places block {@code id} with {@code meta} at the cell, replacing whatever was there. */
     public void set(int x, int y, int z, int id, int meta) {
@@ -36,13 +37,19 @@ public final class BlockStore {
         if (meta < 0 || meta > MAX_META) {
             throw new IllegalArgumentException("block meta out of range 0.." + MAX_META + ": " + meta);
         }
-        blocks.put(new Cell(x, y, z), (meta << META_SHIFT) | id);
+        int packed = (meta << META_SHIFT) | id;
+        Integer previous = blocks.put(new Cell(x, y, z), packed);
+        if (previous == null || previous != packed) {
+            version++;
+        }
         growBounds(x, y, z);
     }
 
     /** Clears the cell back to air. Bounds are left as they are. */
     public void remove(int x, int y, int z) {
-        blocks.remove(new Cell(x, y, z));
+        if (blocks.remove(new Cell(x, y, z)) != null) {
+            version++;
+        }
     }
 
     /** The block id at the cell, or {@link #AIR} if there is none. */
@@ -64,6 +71,15 @@ public final class BlockStore {
     /** Read-only view of every occupied cell. */
     public Iterable<Cell> cells() {
         return Collections.unmodifiableSet(blocks.keySet());
+    }
+
+    /**
+     * A counter that rises by one on every {@link #set} or {@link #remove} that actually
+     * changes a cell (its presence, id or meta), and never otherwise. Starts at 0. Compare it
+     * with a remembered value to tell whether anything changed since then.
+     */
+    public long version() {
+        return version;
     }
 
     public int size() {

@@ -38,4 +38,46 @@ class BlockStoreTest {
         assertEquals(11, s.maxY());           // bounds never shrink
         assertEquals(1, s.size());
     }
+
+    @Test void versionStartsAtZeroAndRisesOnEverySet() {
+        BlockStore s = new BlockStore();
+        assertEquals(0L, s.version());
+        s.set(0, 0, 0, 1, 0);
+        long afterFirst = s.version();
+        assertTrue(afterFirst > 0L);
+        s.set(1, 0, 0, 1, 0);
+        assertTrue(s.version() > afterFirst);
+    }
+
+    @Test void versionRisesWhenIdOrMetaChangesInPlace() {
+        BlockStore s = new BlockStore();
+        s.set(0, 0, 0, 9, 0);
+        long v = s.version();
+        s.set(0, 0, 0, 9, 1);                 // door opens: same id, new meta
+        assertTrue(s.version() > v);
+        v = s.version();
+        s.set(0, 0, 0, 5, 1);                 // new id, same meta
+        assertTrue(s.version() > v);
+    }
+
+    @Test void versionDoesNotChangeWhenNothingChanges() {
+        BlockStore s = new BlockStore();
+        s.set(2, 3, 4, 5, 6);
+        long v = s.version();
+        s.set(2, 3, 4, 5, 6);                 // identical state
+        assertEquals(v, s.version());
+        s.remove(7, 7, 7);                    // already air
+        assertEquals(v, s.version());
+    }
+
+    @Test void versionRisesWhenABlockIsRemoved() {
+        BlockStore s = new BlockStore();
+        s.set(-1, -2, -3, 4, 0);
+        long v = s.version();
+        s.remove(-1, -2, -3);
+        assertTrue(s.version() > v);
+        long afterRemove = s.version();
+        s.remove(-1, -2, -3);                 // second remove is a no-op
+        assertEquals(afterRemove, s.version());
+    }
 }
