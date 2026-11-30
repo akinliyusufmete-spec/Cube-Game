@@ -27,6 +27,8 @@ All file paths below are relative to the Maven project directory `voxelgame/` (r
 - Reach is 6 blocks. Player body: half-width 0.3, 1.8 tall, eye at the top (`position.y`), feet at `position.y - 1.8`.
 - Block ids stay as live `BlockData` defines them (0 Grass … 6 Leaves, 7 Glass, 8 Torch, 9 Door). Absence from the store means air; `BlockStore.AIR == -1`.
 - No frame-rate regression with 20 torches in a small build.
+- **Java forbids named-package code from referencing default-package classes.** Everything under `voxelgame.core` (and its tests) may only use `voxelgame.*`, `org.joml.*`, and the JDK. `BlockData` therefore moves into `voxelgame.core` in Task 1; the default-package renderer imports it from there. Anything that must touch a default-package class (`ItemEntity`, `Camera`, `Texture`) is tested from a test class in the default package.
+- **`BlockData.get(id)` falls back to Grass for unknown ids, including `BlockStore.AIR` (-1).** Always test for air (`id == BlockStore.AIR` / `store.isAir`) before asking `BlockData`, `Models` or `Torches` about a block.
 
 ## Review Focus
 
@@ -47,11 +49,13 @@ These are implied by the spec but easy to leave untested. Each has a test in the
 - Create: `.gitignore` (at repo root, i.e. `../.gitignore`)
 - Create: `src/main/java/voxelgame/core/Cells.java`
 - Create: `src/main/java/voxelgame/core/package-info.java`
+- Move: `src/main/java/BlockData.java` → `src/main/java/voxelgame/core/BlockData.java` (`git mv`, add `package voxelgame.core;`, keep the API identical)
+- Modify: `src/main/java/HUD.java`, `src/main/java/Inventory.java`, `src/main/java/VoxelEngine.java` (add `import voxelgame.core.BlockData;`)
 - Test: `src/test/java/voxelgame/core/CellsTest.java`
 
 **Interfaces:**
 - Consumes: nothing.
-- Produces: `Cells.cellOf(float) -> int`, `Cells.minOf(int) -> float`.
+- Produces: `Cells.cellOf(float) -> int`, `Cells.minOf(int) -> float`; `voxelgame.core.BlockData` (moved, unchanged API: `BlockData.get(int)`, `BlockData.blocks`, `BlockData.Block` fields `id, name, isTransparent, isSolid, isLightSource, texSide, texTop, texBottom`).
 
 - [ ] **Step 1: Untrack build output and add `.gitignore`**
 
@@ -96,11 +100,20 @@ Expected: FAIL — `Cells` does not exist.
 Run: `mvn -q test -Dtest=CellsTest`
 Expected: PASS.
 
-- [ ] **Step 7: Commit**
+- [ ] **Step 7: Move `BlockData` into `voxelgame.core`**
+
+`git mv` it, add the `package` line, and add `import voxelgame.core.BlockData;` to `HUD`, `Inventory` and `VoxelEngine` (the only default-package users). No behaviour change.
+
+- [ ] **Step 8: Verify everything still compiles and passes**
+
+Run: `mvn -q test`
+Expected: BUILD SUCCESS.
+
+- [ ] **Step 9: Commit**
 
 ```bash
-git add .gitignore voxelgame/pom.xml voxelgame/src/main/java/voxelgame/core voxelgame/src/test
-git commit -m "build: add JUnit 5, ignore build output, add cell maths"
+git add .gitignore voxelgame/pom.xml voxelgame/src
+git commit -m "build: add JUnit 5, ignore build output, add cell maths, move BlockData into voxelgame.core"
 ```
 
 ---
@@ -307,7 +320,9 @@ git commit -m "feat: define block models as boxes measured in sixteenths"
 - Create: `src/main/java/voxelgame/core/Collision.java`
 - Modify: `src/main/java/Camera.java`
 - Modify: `src/main/java/ItemEntity.java`
+- Modify: `src/main/java/VoxelEngine.java` (minimum needed to keep the game compiling and drawing; see Step 5)
 - Test: `src/test/java/voxelgame/core/CollisionTest.java`
+- Test: `src/test/java/ItemEntityTest.java` (default package — `ItemEntity` is a default-package class)
 
 **Interfaces:**
 - Consumes: `BlockStore`, `Models`, `BlockModel`, `AABB`.
@@ -349,6 +364,10 @@ class CollisionTest {
         s.set(9, 0, 0, 5, 0);
         assertEquals(1, Collision.collect(s, region(0, 0, 0, 0.6f), new ArrayList<>(), 0));
     }
+}
+
+// src/test/java/ItemEntityTest.java  (default package, imports voxelgame.core.BlockStore)
+class ItemEntityTest {
     @Test void droppedItemsRestOnBlocksThroughTheStore() {   // Review Focus 5
         BlockStore s = new BlockStore();
         s.set(0, -2, 0, 0, 0);
@@ -377,7 +396,7 @@ Expected: PASS.
 - [ ] **Step 5: Confirm the whole module still compiles**
 
 Run: `mvn -q compile`
-Expected: BUILD SUCCESS. `VoxelEngine` must be updated to construct a `BlockStore` and pass it to `camera.update` / `item.update`; the floor generator now calls `store.set(x, -2, z, 0, 0)`.
+Expected: BUILD SUCCESS. `VoxelEngine` must be updated to construct a `BlockStore` and pass it to `camera.update` / `item.update`; the floor generator now calls `store.set(x, -2, z, 0, 0)`. The existing draw loop and click handlers must keep working until Tasks 7 and 12 replace them, so adapt them minimally to iterate `store.cells()` (block id from `store.id`, a door's open state from meta bit 0 instead of `doorStates`) rather than deleting them.
 
 - [ ] **Step 6: Commit**
 
@@ -532,9 +551,11 @@ class RayTest {
     }
     @Test void aimsPastTheOpenSideOfADoor() {
         BlockStore s = new BlockStore();
-        s.set(3, 0, 0, 9, 2 << 2);                            // panel on the -z edge
-        assertNotNull(Ray.cast(s, 3, 0, -3, 0, 0, 1, 6));     // into the panel
-        assertNull(Ray.cast(s, 3, 0, 3, 0, 0, -1, 6));        // from the empty side, misses
+        s.set(3, 0, 0, 9, 2 << 2);                            // closed: panel on the -z edge
+        assertNotNull(Ray.cast(s, 3, 0, -3, 0, 0, 1, 6));
+        s.set(3, 0, 0, 9, (2 << 2) | Models.DOOR_OPEN);       // open: panel swung to the +x edge
+        assertNull(Ray.cast(s, 3, 0, -3, 0, 0, 1, 6), "through the empty middle of the cell");
+        assertNotNull(Ray.cast(s, 3.45f, 0, -3, 0, 0, 1, 6), "along the open panel");
     }
     @Test void doesNotSkipBlockCornersOnDiagonalRays() {
         BlockStore s = new BlockStore();
@@ -730,7 +751,7 @@ Expected: FAIL — `Torches` does not exist.
 
 - [ ] **Step 3: Implement `Torches`**
 
-`canAttach` reads `BlockData.get(id)` and requires `isSolid && !isTransparent`, which excludes glass, leaves, torch and door as registered today.
+`canAttach` returns false for air first (`BlockData.get(-1)` falls back to Grass), then reads `BlockData.get(id)` and requires `isSolid && !isTransparent`, which excludes glass, leaves, torch and door as registered today.
 
 - [ ] **Step 4: Run test to verify it passes**
 
@@ -802,8 +823,10 @@ class DoorsTest {
     }
     @Test void aDoorOverlappingThePlayerIsRefused() {
         BlockStore s = new BlockStore();
-        assertFalse(Doors.tryPlace(s, 0, 0, 0, 90f, body(0, 0.4f, 0)));
+        // yaw 180 -> facing W -> panel on the +x edge (x 0.3125..0.5); a body spanning x -0.1..0.5 overlaps it
+        assertFalse(Doors.tryPlace(s, 0, 0, 0, 180f, body(0.2f, 0.4f, 0)));
         assertTrue(s.isAir(0, 0, 0));
+        assertTrue(s.isAir(0, 1, 0));
     }
     @Test void toggleFlipsBothHalvesFromEitherOne() {
         BlockStore s = new BlockStore();
@@ -912,6 +935,7 @@ class LightGridTest {
         assertFalse(LightGrid.blocksLight(8));                  // torch
         assertTrue(LightGrid.blocksLight(5));                   // stone
         assertTrue(LightGrid.blocksLight(0));                   // grass
+        assertFalse(LightGrid.blocksLight(BlockStore.AIR));     // air must not fall back to Grass
     }
     @Test void overlappingTorchesTakeTheMaximumNotTheSum() {
         BlockStore s = new BlockStore();
@@ -976,8 +1000,9 @@ git commit -m "feat: flood-filled torch light that fades over 8 blocks and stops
 
 **Files:**
 - Create: `src/main/java/voxelgame/core/MeshBuilder.java`
+- Create: `src/main/java/voxelgame/core/Atlas.java`
 - Modify: `src/main/java/Texture.java`
-- Modify: `src/main/java/BlockData.java`
+- Modify: `src/main/java/voxelgame/core/BlockData.java`
 - Test: `src/test/java/voxelgame/core/MeshBuilderTest.java`
 
 **Interfaces:**
@@ -985,7 +1010,7 @@ git commit -m "feat: flood-filled torch light that fades over 8 blocks and stops
 - Produces:
   - `MeshBuilder.FLOATS_PER_VERTEX = 9` — `x, y, z, u, v, face, nx, ny, nz`, with `u, v` already in atlas space (0–1) and positions already in cell-local space measured from the cell centre.
   - `MeshBuilder.build(BlockModel model, int texSide, int texTop, int texBottom) -> float[]`.
-  - `Texture.SLOT_DOOR = 11`, `Texture.SLOT_LEAVES = 12` (slot 10 stays the HUD's placeholder).
+  - `voxelgame.core.Atlas` with `SLOT_PX = 16`, `SLOTS = 16`, `WIDTH_PX = 256`, `SLOT_HUD = 10`, `SLOT_DOOR = 11`, `SLOT_LEAVES = 12` (slot 10 stays the HUD's placeholder). `Texture` reads its sizes and file list positions from `Atlas`.
 
 The per-face UV orientation must reproduce the corrected cube table currently at `VoxelEngine.java:128-141` (v = 0 at a side face's top edge, u running left-to-right as seen from outside), so the earlier texture fix survives. Build each face by taking that table's canonical `u, v ∈ {0,1}` as weights into the box's crop rectangle, then normalising: `U = (slot * 16 + u_px) / 256`, `V = v_px / 16`.
 
@@ -1037,8 +1062,8 @@ class MeshBuilderTest {
         assertEquals(-0.5f, v[f + 1], 1e-6f);                     // standing on the cell floor
     }
     @Test void doorAndLeavesGetTheirOwnAtlasSlotsAndSlotTenStaysTheHudsPlaceholder() {
-        assertEquals(11, Texture.SLOT_DOOR);
-        assertEquals(12, Texture.SLOT_LEAVES);
+        assertEquals(11, Atlas.SLOT_DOOR);
+        assertEquals(12, Atlas.SLOT_LEAVES);
         assertEquals(11, BlockData.get(9).texSide);
         assertEquals(12, BlockData.get(6).texSide);
         for (BlockData.Block b : BlockData.blocks.values()) {
@@ -1063,7 +1088,7 @@ Expected: FAIL — `MeshBuilder` does not exist.
 
 - [ ] **Step 3: Implement `MeshBuilder`, add the atlas slots, repoint the block textures**
 
-Add `door.png` at index 11 and `leaves.png` at index 12 to `Texture`'s file list, leaving index 10 as `placeholder.png`. In `BlockData`, change Leaves (id 6) to textures `12, 12, 12` and Door (id 9) to `11, 11, 11`.
+Add `Atlas`, then add `door.png` at index 11 and `leaves.png` at index 12 to `Texture`'s file list, leaving index 10 as `placeholder.png`. In `BlockData`, change Leaves (id 6) to textures `12, 12, 12` and Door (id 9) to `11, 11, 11`.
 
 - [ ] **Step 4: Run test to verify it passes**
 
