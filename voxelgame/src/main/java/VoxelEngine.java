@@ -8,7 +8,13 @@ import voxelgame.core.BlockData;
 import voxelgame.core.BlockStore;
 import voxelgame.core.Cell;
 import voxelgame.core.Cells;
+import voxelgame.core.Collision;
 import voxelgame.core.Models;
+import voxelgame.core.Placement;
+import voxelgame.core.PushOut;
+import voxelgame.core.Ray;
+import voxelgame.core.RayHit;
+import voxelgame.physics.AABB;
 import static org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MAJOR;
 import static org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MINOR;
 import static org.lwjgl.glfw.GLFW.GLFW_CURSOR;
@@ -77,6 +83,12 @@ public class VoxelEngine {
     private boolean isInventoryOpen = false;
     private int selectedSlot = 0; 
     
+    private static final float REACH = 6.0f;
+    /** Scratch state for placement and push-out; game-loop thread only. */
+    private final AABB bodyScratch = new AABB();
+    private final Vector3f pushScratch = new Vector3f();
+    private final List<AABB> doorPool = new ArrayList<>();
+
     private boolean thirdPerson = false;
     private float lastF5 = 0.0f;
 
@@ -182,56 +194,31 @@ public class VoxelEngine {
             }
 
             if (!isInventoryOpen) {
+                // Safety net: never leave the player inside a block (runs before movement).
+                camera.bodyBox(bodyScratch);
+                if (PushOut.resolve(bodyScratch, store, pushScratch)
+                        && Math.max(Math.abs(pushScratch.x), Math.max(Math.abs(pushScratch.y), Math.abs(pushScratch.z))) >= 1e-5f) {
+                    applyPush(camera, pushScratch);
+                }
                 camera.update(window, delta, store);
                 for(int i=0; i<8; i++) if(glfwGetKey(window, GLFW_KEY_1 + i) == GLFW_PRESS) selectedSlot = i;
                 
                 if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_2) == GLFW_PRESS && time - lastClick > 0.2f) { 
-                    Vector3f pos = raycast(camera, true);
-                    Vector3f hitBlock = raycast(camera, false);
-
-                    if (hitBlock != null) {
-                        int hx = Cells.cellOf(hitBlock.x), hy = Cells.cellOf(hitBlock.y), hz = Cells.cellOf(hitBlock.z);
-                        if (store.id(hx, hy, hz) == Models.DOOR_ID) {
-                            toggleDoor(hx, hy, hz, !Models.doorOpen(store.meta(hx, hy, hz)));
-                            lastClick = time;
-                        }
-                    }
-
-                    if (time - lastClick > 0.2f && pos != null) {
-                        // COLLISION CHECK
-                        boolean collides = false;
-                        if (Math.abs(pos.x - camera.position.x) < 0.7f &&
-                            Math.abs(pos.z - camera.position.z) < 0.7f &&
-                            pos.y > camera.position.y - 2.0f && pos.y < camera.position.y + 0.5f) {
-                            collides = true;
-                        }
-
-                        if (!collides) {
-                            ItemStack stack = inventory.items[selectedSlot];
-                            if (stack != null) {
-                                int px = Cells.cellOf(pos.x), py = Cells.cellOf(pos.y), pz = Cells.cellOf(pos.z);
-                                if (stack.type == 9) {
-                                    // Closed door: lower half meta 0, upper half flagged DOOR_UPPER.
-                                    // Only placed when the upper cell is free, so no block is overwritten.
-                                    if (store.isAir(px, py + 1, pz)) {
-                                        store.set(px, py, pz, 9, 0);
-                                        store.set(px, py + 1, pz, 9, Models.DOOR_UPPER);
-                                        inventory.consume(selectedSlot);
-                                    }
-                                } else {
-                                    store.set(px, py, pz, stack.type, 0);
-                                    inventory.consume(selectedSlot);
-                                }
-                            }
+                    RayHit hit = castFromEye(camera);
+                    if (hit != null) {
+                        if (store.id(hit.x(), hit.y(), hit.z()) == Models.DOOR_ID) {
+                            toggleDoor(hit.x(), hit.y(), hit.z(), !Models.doorOpen(store.meta(hit.x(), hit.y(), hit.z())));
+                        } else if (hit.face() != null && store.isAir(hit.adjX(), hit.adjY(), hit.adjZ())) {
+                            placeSelected(camera, hit.adjX(), hit.adjY(), hit.adjZ());
                         }
                     }
                     lastClick = time;
                 }
                 
                 if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_1) == GLFW_PRESS && time - lastClick > 0.2f) { 
-                    Vector3f pos = raycast(camera, false);
-                    if (pos != null) {
-                        int bx = Cells.cellOf(pos.x), by = Cells.cellOf(pos.y), bz = Cells.cellOf(pos.z);
+                    RayHit hit = castFromEye(camera);
+                    if (hit != null) {
+                        int bx = hit.x(), by = hit.y(), bz = hit.z();
                         int id = store.id(bx, by, bz);
                         if (id != BlockStore.AIR) {
                             droppedItems.add(new ItemEntity(new Vector3f(bx, by, bz), new Vector3f(0,2,0), id));
@@ -372,21 +359,55 @@ public class VoxelEngine {
         return -1;
     }
     
-    private Vector3f raycast(Camera cam, boolean placing) {
-        Vector3f rayStart = new Vector3f(cam.position);
-        Vector3f rayDir = cam.getDirection();
-        for(float d = 0; d < 6.0f; d += 0.05f) {
-            Vector3f point = new Vector3f(rayStart).add(new Vector3f(rayDir).mul(d));
-            int bx = Cells.cellOf(point.x), by = Cells.cellOf(point.y), bz = Cells.cellOf(point.z);
-            if (!store.isAir(bx, by, bz)) {
-                if (placing) {
-                     Vector3f prev = new Vector3f(rayStart).add(new Vector3f(rayDir).mul(d - 0.05f));
-                     return new Vector3f(Cells.cellOf(prev.x), Cells.cellOf(prev.y), Cells.cellOf(prev.z));
-                }
-                return new Vector3f(bx, by, bz);
-            }
+    /** One exact grid raycast from the eye along the view direction, out to the 6-block reach. */
+    private RayHit castFromEye(Camera cam) {
+        Vector3f dir = cam.getDirection();
+        return Ray.cast(store, cam.position.x, cam.position.y, cam.position.z, dir.x, dir.y, dir.z, REACH);
+    }
+
+    /**
+     * Places the selected hotbar item into the empty cell (x, y, z). The item is consumed only
+     * when the block actually goes into the world.
+     */
+    private void placeSelected(Camera camera, int x, int y, int z) {
+        ItemStack stack = inventory.items[selectedSlot];
+        if (stack == null) return;
+        if (stack.type == Models.DOOR_ID) {
+            if (placeDoor(camera, x, y, z)) inventory.consume(selectedSlot);
+            return;
         }
-        return null;
+        // Torches go in as floor torches for now; Task 8 adds support rules and wall metas.
+        int meta = stack.type == Models.TORCH_ID ? Models.TORCH_FLOOR : 0;
+        camera.bodyBox(bodyScratch);
+        if (Placement.tryPlace(store, stack.type, meta, x, y, z, bodyScratch, pushScratch)) {
+            inventory.consume(selectedSlot);
+            applyPush(camera, pushScratch);
+        }
+    }
+
+    /**
+     * Interim two-cell door placement (Task 9 replaces it): closed lower half at (x, y, z), upper
+     * half flagged DOOR_UPPER above it. Refused, leaving the world unchanged, when the upper cell
+     * is taken or either half would overlap the player.
+     */
+    private boolean placeDoor(Camera camera, int x, int y, int z) {
+        if (!store.isAir(x, y, z) || !store.isAir(x, y + 1, z)) return false;
+        camera.bodyBox(bodyScratch);
+        int before = Collision.collect(store, bodyScratch, doorPool, 0);
+        store.set(x, y, z, Models.DOOR_ID, 0);
+        store.set(x, y + 1, z, Models.DOOR_ID, Models.DOOR_UPPER);
+        if (Collision.collect(store, bodyScratch, doorPool, 0) > before) {
+            store.remove(x, y, z);
+            store.remove(x, y + 1, z);
+            return false;
+        }
+        return true;
+    }
+
+    /** Moves the camera by a push-out displacement, cancelling a fall when the push lifts it. */
+    private static void applyPush(Camera camera, Vector3f push) {
+        camera.position.add(push);
+        if (push.y > 0f && camera.verticalVelocity < 0f) camera.verticalVelocity = 0f;
     }
     
     public static void main(String[] args) { new VoxelEngine().run(); }
