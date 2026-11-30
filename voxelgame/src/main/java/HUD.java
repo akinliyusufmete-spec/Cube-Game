@@ -35,6 +35,9 @@ public class HUD {
     public void render(Shader shader, Inventory inv, int selectedSlot, int width, int height, boolean isOpen, float mouseX, float mouseY) {
         glDisable(GL_DEPTH_TEST);
         glBindVertexArray(vao);
+        // 6-float layout with slot-indexed uvs, never torch-lit.
+        shader.setUniform("uvRaw", 0f);
+        shader.setUniform("lit", 0f);
         projection.identity().ortho(0, width, 0, height, -1, 1);
         shader.setUniform("projection", projection);
         shader.setUniform("view", new Matrix4f().identity());

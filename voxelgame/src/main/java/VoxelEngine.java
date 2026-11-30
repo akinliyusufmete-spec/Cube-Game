@@ -4,11 +4,11 @@ import java.util.List;
 
 import org.joml.Matrix4f;
 import org.joml.Vector3f;
-import voxelgame.core.BlockData;
 import voxelgame.core.BlockStore;
 import voxelgame.core.Cell;
 import voxelgame.core.Cells;
 import voxelgame.core.Doors;
+import voxelgame.core.LightGrid;
 import voxelgame.core.Models;
 import voxelgame.core.Placement;
 import voxelgame.core.PushOut;
@@ -58,19 +58,18 @@ import static org.lwjgl.opengl.GL11.GL_DEPTH_TEST;
 import static org.lwjgl.opengl.GL11.GL_FLOAT;
 import static org.lwjgl.opengl.GL11.GL_ONE_MINUS_SRC_ALPHA;
 import static org.lwjgl.opengl.GL11.GL_SRC_ALPHA;
-import static org.lwjgl.opengl.GL11.GL_TRIANGLES;
 import static org.lwjgl.opengl.GL11.glBlendFunc;
 import static org.lwjgl.opengl.GL11.glClear;
 import static org.lwjgl.opengl.GL11.glClearColor;
-import static org.lwjgl.opengl.GL11.glDrawArrays;
 import static org.lwjgl.opengl.GL11.glEnable;
+import static org.lwjgl.opengl.GL13.GL_TEXTURE0;
+import static org.lwjgl.opengl.GL13.glActiveTexture;
 import static org.lwjgl.opengl.GL15.GL_ARRAY_BUFFER;
 import static org.lwjgl.opengl.GL15.GL_STATIC_DRAW;
 import static org.lwjgl.opengl.GL20.glEnableVertexAttribArray;
 import static org.lwjgl.opengl.GL20.glVertexAttribPointer;
 import static org.lwjgl.opengl.GL30.glBindVertexArray;
 import static org.lwjgl.opengl.GL30.glGenVertexArrays;
-import org.lwjgl.system.MemoryStack;
 import static org.lwjgl.system.MemoryUtil.NULL;
 
 public class VoxelEngine {
@@ -78,6 +77,7 @@ public class VoxelEngine {
     private static final int WIDTH = 1000, HEIGHT = 800;
     
     private final BlockStore store = new BlockStore();
+    private final LightGrid lightGrid = new LightGrid();
     private List<ItemEntity> droppedItems = new ArrayList<>();
 
     private Inventory inventory = new Inventory();
@@ -161,7 +161,12 @@ public class VoxelEngine {
         glVertexAttribPointer(1, 2, GL_FLOAT, false, 6 * Float.BYTES, 3 * Float.BYTES); glEnableVertexAttribArray(1);
         glVertexAttribPointer(2, 1, GL_FLOAT, false, 6 * Float.BYTES, 5 * Float.BYTES); glEnableVertexAttribArray(2);
 
+        // The cube VAO above is kept only for PlayerRenderer; blocks and items use Meshes.
         Matrix4f model = new Matrix4f();
+        Matrix4f identity = new Matrix4f();
+        Matrix4f projection = new Matrix4f().perspective((float)Math.toRadians(110.0f), (float)WIDTH/HEIGHT, 0.1f, 100.0f);
+        LightTexture lightTexture = new LightTexture();
+        long lightVersion = Long.MIN_VALUE; // forces the first build
         float lastFrame = 0.0f, lastClick = 0.0f, lastToggle = 0.0f, lastDrop = 0.0f;
 
         while (!glfwWindowShouldClose(window)) {
@@ -255,84 +260,90 @@ public class VoxelEngine {
                 }
             }
 
+            // Relight only when the world changed; data() is live, so upload straight after.
+            if (store.version() != lightVersion) {
+                lightGrid.rebuild(store);
+                lightTexture.upload(lightGrid);
+                lightVersion = store.version();
+            }
+            boolean lightOn = lightTexture.usable();
+
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             shader.bind();
+            lightTexture.bind(Shader.LIGHT_UNIT);
+            glActiveTexture(GL_TEXTURE0 + Shader.ATLAS_UNIT);
             atlas.bind();
 
-            try (MemoryStack stack = MemoryStack.stackPush()) {
-                Matrix4f view = camera.getViewMatrix();
-                if(thirdPerson) view.translate(0, 0, -4.0f);
-                shader.setUniform("projection", new Matrix4f().perspective((float)Math.toRadians(110.0f), (float)WIDTH/HEIGHT, 0.1f, 100.0f));
-                shader.setUniform("view", view);
+            Matrix4f view = camera.getViewMatrix();
+            if(thirdPerson) view.translate(0, 0, -4.0f);
+            shader.setUniform("projection", projection);
+            shader.setUniform("view", view);
+            shader.setUniform("lightOrigin", lightGrid.originX(), lightGrid.originY(), lightGrid.originZ());
+            shader.setUniform("lightSize", lightGrid.sizeX(), lightGrid.sizeY(), lightGrid.sizeZ());
 
-                glBindVertexArray(vao);
-                
-                for(Cell b : store.cells()) {
-                    int id = store.id(b.x(), b.y(), b.z());
-                    BlockData.Block info = BlockData.get(id);
-                    float brightness = 0.7f;
-                    if (id == 8) brightness = 1.0f; 
-                    else {
-                        for(Cell check : store.cells()) {
-                            if (store.id(check.x(), check.y(), check.z()) == 8) {
-                                float dist = new Vector3f(b.x(), b.y(), b.z()).distance(new Vector3f(check.x(), check.y(), check.z()));
-                                if (dist < 6.0f) { brightness = 1.0f; break; }
-                            }
-                        }
-                    }
-                    shader.setUniform("colorTint", brightness, brightness, brightness, 1.0f);
-
-                    model.identity().translate(b.x(), b.y(), b.z());
-                    if (id == 9) {
-                         if (Models.doorOpen(store.meta(b.x(), b.y(), b.z()))) {
-                             model.translate(-0.45f, 0, 0.45f).rotate((float)Math.toRadians(90), 0, 1, 0);
-                         }
-                         model.scale(0.15f, 1.0f, 1.0f);
-                    }
-                    if (id == 8) model.scale(0.2f, 0.8f, 0.2f);
-
-                    shader.setUniform("model", model);
-                    shader.setUniform("texSide", (float)info.texSide);
-                    shader.setUniform("texTop", (float)info.texTop);
-                    shader.setUniform("texBottom", (float)info.texBottom);
-                    glDrawArrays(GL_TRIANGLES, 0, 36);
-                }
-
-                shader.setUniform("colorTint", 1.0f, 1.0f, 1.0f, 1.0f);
-                for(ItemEntity item : droppedItems) {
-                    BlockData.Block info = BlockData.get(item.type);
-                    model.identity().translate(item.position).rotate((float)glfwGetTime(), 0, 1, 0).scale(0.25f);
-                    shader.setUniform("model", model);
-                    shader.setUniform("texSide", (float)info.texSide);
-                    shader.setUniform("texTop", (float)info.texTop);
-                    shader.setUniform("texBottom", (float)info.texBottom);
-                    glDrawArrays(GL_TRIANGLES, 0, 36);
-                }
-
-                if (thirdPerson) {
-                    boolean isWalking = glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS;
-                    playerRenderer.render(shader, camera.position.x, camera.position.y - 1.0f, camera.position.z, camera.getYaw(), isWalking);
-                }
-
-                if (!isInventoryOpen && !thirdPerson) {
-                    ItemStack held = inventory.items[selectedSlot];
-                    if (held != null) {
-                        BlockData.Block info = BlockData.get(held.type);
-                        glClear(GL_DEPTH_BUFFER_BIT); 
-                        model.identity().translate(0.6f, -0.7f, -1.0f).rotate((float)Math.toRadians(35), 0, 1, 0).scale(0.4f);
-                        shader.setUniform("model", model);
-                        shader.setUniform("view", new Matrix4f().identity());
-                        shader.setUniform("texSide", (float)info.texSide);
-                        shader.setUniform("texTop", (float)info.texTop);
-                        shader.setUniform("texBottom", (float)info.texBottom);
-                        glDrawArrays(GL_TRIANGLES, 0, 36);
-                    }
-                }
-
-                double[] mx = new double[1], my = new double[1];
-                glfwGetCursorPos(window, mx, my);
-                hud.render(shader, inventory, selectedSlot, WIDTH, HEIGHT, isInventoryOpen, (float)mx[0], (float)my[0]);
+            // Blocks: model meshes, lit per face from the light texture.
+            shader.setUniform("uvRaw", 1f);
+            if (lightOn) {
+                shader.setUniform("lit", 1f);
+                shader.setUniform("colorTint", 1f, 1f, 1f, 1f);
+            } else {
+                shader.setUniform("lit", 0f);
+                setTint(shader, lightGrid.brightness(0));
             }
+            ModelMesh bound = null;
+            for (Cell b : store.cells()) {
+                int id = store.id(b.x(), b.y(), b.z());
+                if (id == BlockStore.AIR) continue; // never true for a stored cell; keeps lookups off air
+                int meta = store.meta(b.x(), b.y(), b.z());
+                ModelMesh mesh = Meshes.get(id, meta);
+                if (mesh != bound) { mesh.bind(); bound = mesh; }
+                model.identity().translate(b.x(), b.y(), b.z());
+                Models.applyTransform(id, meta, model);
+                shader.setUniform("model", model);
+                mesh.draw();
+            }
+
+            // Dropped items: their own model, tinted by the light at their cell.
+            shader.setUniform("lit", 0f);
+            for(ItemEntity item : droppedItems) {
+                setTint(shader, lightGrid.brightness(levelAt(item.position)));
+                ModelMesh mesh = Meshes.get(item.type, 0);
+                mesh.bind();
+                model.identity().translate(item.position).rotate(time, 0, 1, 0).scale(0.25f);
+                shader.setUniform("model", model);
+                mesh.draw();
+            }
+
+            if (thirdPerson) {
+                // PlayerRenderer draws 36-vertex cubes from the legacy VAO with slot-indexed uvs.
+                shader.setUniform("uvRaw", 0f);
+                setTint(shader, lightGrid.brightness(levelAt(camera.position)));
+                glBindVertexArray(vao);
+                boolean isWalking = glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS;
+                playerRenderer.render(shader, camera.position.x, camera.position.y - 1.0f, camera.position.z, camera.getYaw(), isWalking);
+            }
+
+            if (!isInventoryOpen && !thirdPerson) {
+                ItemStack held = inventory.items[selectedSlot];
+                if (held != null) {
+                    glClear(GL_DEPTH_BUFFER_BIT);
+                    shader.setUniform("uvRaw", 1f);
+                    setTint(shader, lightGrid.brightness(levelAt(camera.position)));
+                    ModelMesh mesh = Meshes.get(held.type, 0);
+                    mesh.bind();
+                    model.identity().translate(0.6f, -0.7f, -1.0f).rotate((float)Math.toRadians(35), 0, 1, 0).scale(0.4f);
+                    shader.setUniform("model", model);
+                    shader.setUniform("view", identity);
+                    mesh.draw();
+                }
+            }
+
+            // The HUD is never lit and uses the slot-indexed uv path (HUD.render sets both too).
+            shader.setUniform("uvRaw", 0f);
+            shader.setUniform("lit", 0f);
+            double[] mx = new double[1], my = new double[1];
+            glfwGetCursorPos(window, mx, my);
+            hud.render(shader, inventory, selectedSlot, WIDTH, HEIGHT, isInventoryOpen, (float)mx[0], (float)my[0]);
             glfwSwapBuffers(window);
             glfwPollEvents();
         }
@@ -388,10 +399,20 @@ public class VoxelEngine {
         }
     }
 
-    /** Moves the camera by a push-out displacement, cancelling a fall when the push lifts it. */
+    /** Moves the camera by a push-out displacement; any push cancels downward speed (spec 8.8). */
     private static void applyPush(Camera camera, Vector3f push) {
         camera.position.add(push);
-        if (push.y > 0f && camera.verticalVelocity < 0f) camera.verticalVelocity = 0f;
+        if (camera.verticalVelocity < 0f) camera.verticalVelocity = 0f;
+    }
+
+    /** The light level 0..9 of the cell containing a world position. */
+    private int levelAt(Vector3f pos) {
+        return lightGrid.level(Cells.cellOf(pos.x), Cells.cellOf(pos.y), Cells.cellOf(pos.z));
+    }
+
+    /** Sets {@code colorTint} from a shared {@link LightGrid#brightness} triple (not modified). */
+    private static void setTint(Shader shader, float[] rgb) {
+        shader.setUniform("colorTint", rgb[0], rgb[1], rgb[2], 1f);
     }
     
     public static void main(String[] args) { new VoxelEngine().run(); }
