@@ -17,6 +17,8 @@ package voxelgame.core;
  * <p>The canonical corners are interpolation weights into the face's pixel rectangle: the box's
  * explicit crop if it has one, otherwise the rectangle a full cube would show at the box's
  * location ({@link #derivedCrop}), so a small box shows a small, unstretched part of the texture.
+ * An explicit side crop's columns are used only on side faces as wide as the crop; narrower or
+ * wider side faces keep the crop's rows but derive their columns ({@link #sideCrop}).
  */
 public final class MeshBuilder {
     private MeshBuilder() {}
@@ -58,7 +60,8 @@ public final class MeshBuilder {
                 int kind = face == Face.UP ? TOP : face == Face.DOWN ? BOTTOM : SIDE;
                 int slot = kind == TOP ? texTop : kind == BOTTOM ? texBottom : texSide;
                 PixelRect explicit = kind == TOP ? b.topCrop() : kind == BOTTOM ? b.bottomCrop() : b.sideCrop();
-                PixelRect crop = explicit != null ? explicit : derivedCrop(b, face);
+                PixelRect crop = explicit == null ? derivedCrop(b, face)
+                        : kind == SIDE ? sideCrop(b, face, explicit) : explicit;
                 for (int[] c : CORNERS[f]) {
                     out[p++] = (c[0] == 0 ? b.ox() : b.ox() + b.w()) / 16f - 0.5f;
                     out[p++] = (c[1] == 0 ? b.oy() : b.oy() + b.h()) / 16f - 0.5f;
@@ -75,6 +78,19 @@ public final class MeshBuilder {
             }
         }
         return out;
+    }
+
+    /**
+     * An explicit side crop on side face {@code face}. Its rows apply to every side face; its
+     * columns only where the face's width in sixteenths equals the crop width. Other side faces
+     * (e.g. a door panel's thin edges) take their columns from the full-cube mapping, so they
+     * stay one texel per sixteenth instead of squeezing the whole crop.
+     */
+    private static PixelRect sideCrop(BlockBox b, Face face, PixelRect crop) {
+        int width = (face == Face.NORTH || face == Face.SOUTH) ? b.w() : b.d();
+        if (width == crop.u1() - crop.u0()) return crop;
+        PixelRect d = derivedCrop(b, face);
+        return new PixelRect(d.u0(), crop.v0(), d.u1(), crop.v1());
     }
 
     /**

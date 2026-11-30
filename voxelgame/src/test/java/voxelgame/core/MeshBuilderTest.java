@@ -184,6 +184,52 @@ class MeshBuilderTest {
         assertRange(lower, Face.UP, s, s + 16, 0, 3);
     }
 
+    /**
+     * Every door half, closed and open, at two facings: on all four side faces the texture is
+     * 1 texel per sixteenth horizontally (u follows the full-cube mapping of the vertex position,
+     * so the thin 3/16 edges show 3 columns, mirrored on BACK and RIGHT), and the rows are the
+     * half's crop rows (lower 8..16, upper 0..8) on every side face.
+     */
+    @Test void doorSideFacesAreUnstretchedHorizontallyAndKeepTheirHalfsRowsOnAllFourSides() {
+        int s = Atlas.SLOT_DOOR * 16;
+        for (int facing = 0; facing < 2; facing++) {
+            for (int open = 0; open < 2; open++) {
+                for (int upper = 0; upper < 2; upper++) {
+                    int meta = (facing << 2) | (upper * Models.DOOR_UPPER) | (open * Models.DOOR_OPEN);
+                    float[] v = MeshBuilder.build(Models.draw(9, meta), Atlas.SLOT_DOOR, Atlas.SLOT_DOOR, Atlas.SLOT_DOOR);
+                    BlockBox b = Models.draw(9, meta).boxes().get(0);
+                    int r0 = upper == 1 ? 0 : 8, r1 = upper == 1 ? 8 : 16;
+                    for (Face face : new Face[] {Face.NORTH, Face.SOUTH, Face.WEST, Face.EAST}) {
+                        String what = "meta " + meta + " " + face;
+                        int ext = (face == Face.NORTH || face == Face.SOUTH) ? b.w() : b.d();
+                        float uMin = Float.MAX_VALUE, uMax = -Float.MAX_VALUE;
+                        for (int i = 0; i < v.length; i += MeshBuilder.FLOATS_PER_VERTEX) {
+                            if (faceOf(v, i) != face) continue;
+                            float x = (v[i] + 0.5f) * 16, z = (v[i + 2] + 0.5f) * 16;
+                            float u = face == Face.SOUTH ? x : face == Face.NORTH ? 16 - x
+                                    : face == Face.WEST ? z : 16 - z;
+                            float got = v[i + 3] * 256 - s;
+                            assertEquals(u, got, 1e-4f, what + " u (full-cube mapping)");
+                            uMin = Math.min(uMin, got); uMax = Math.max(uMax, got);
+                        }
+                        assertEquals(ext, uMax - uMin, 1e-4f, what + " texels per sixteenth != 1");
+                        assertRange(v, face, s + (int) uMin, s + (int) uMax, r0, r1);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test void closedSouthFacingLowerDoorShowsEdgeColumnsMirroredOnItsRightEdge() {
+        // facing 2 (south): panel on the -z edge, box (0,0,0, 16,16,3), crop (0,8,16,16)
+        float[] v = MeshBuilder.build(Models.draw(9, 2 << 2), Atlas.SLOT_DOOR, Atlas.SLOT_DOOR, Atlas.SLOT_DOOR);
+        int s = Atlas.SLOT_DOOR * 16;
+        assertRange(v, Face.WEST, s, s + 3, 8, 16);
+        assertRange(v, Face.EAST, s + 13, s + 16, 8, 16);
+        assertRange(v, Face.NORTH, s, s + 16, 8, 16);
+        assertRange(v, Face.SOUTH, s, s + 16, 8, 16);
+    }
+
     @Test void boxesAreConcatenatedAndAnEmptyModelGivesNoVertices() {
         BlockModel two = new BlockModel(List.of(BlockBox.of(0, 0, 0, 16, 8, 16), BlockBox.of(0, 8, 0, 8, 8, 8)));
         assertEquals(72 * MeshBuilder.FLOATS_PER_VERTEX, MeshBuilder.build(two, 0, 0, 0).length);
