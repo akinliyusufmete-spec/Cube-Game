@@ -14,6 +14,7 @@ import voxelgame.core.Placement;
 import voxelgame.core.PushOut;
 import voxelgame.core.Ray;
 import voxelgame.core.RayHit;
+import voxelgame.core.Torches;
 import voxelgame.physics.AABB;
 import static org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MAJOR;
 import static org.lwjgl.glfw.GLFW.GLFW_CONTEXT_VERSION_MINOR;
@@ -209,7 +210,7 @@ public class VoxelEngine {
                         if (store.id(hit.x(), hit.y(), hit.z()) == Models.DOOR_ID) {
                             toggleDoor(hit.x(), hit.y(), hit.z(), !Models.doorOpen(store.meta(hit.x(), hit.y(), hit.z())));
                         } else if (hit.face() != null && store.isAir(hit.adjX(), hit.adjY(), hit.adjZ())) {
-                            placeSelected(camera, hit.adjX(), hit.adjY(), hit.adjZ());
+                            placeSelected(camera, hit);
                         }
                     }
                     lastClick = time;
@@ -221,12 +222,19 @@ public class VoxelEngine {
                         int bx = hit.x(), by = hit.y(), bz = hit.z();
                         int id = store.id(bx, by, bz);
                         if (id != BlockStore.AIR) {
+                            // Torches hanging on this block go with it; collect before removing.
+                            List<Cell> dependents = new ArrayList<>();
+                            Torches.collectDependents(store, bx, by, bz, dependents);
                             droppedItems.add(new ItemEntity(new Vector3f(bx, by, bz), new Vector3f(0,2,0), id));
                             if (id == Models.DOOR_ID) { // Door half breakage: remove the other half too
                                 int otherY = Models.doorUpper(store.meta(bx, by, bz)) ? by - 1 : by + 1;
                                 if (store.id(bx, otherY, bz) == Models.DOOR_ID) store.remove(bx, otherY, bz);
                             }
                             store.remove(bx, by, bz);
+                            for (Cell t : dependents) { // one torch item per torch, at its own cell
+                                store.remove(t.x(), t.y(), t.z());
+                                droppedItems.add(new ItemEntity(new Vector3f(t.x(), t.y(), t.z()), new Vector3f(0,2,0), Models.TORCH_ID));
+                            }
                         }
                     }
                     lastClick = time;
@@ -366,18 +374,24 @@ public class VoxelEngine {
     }
 
     /**
-     * Places the selected hotbar item into the empty cell (x, y, z). The item is consumed only
-     * when the block actually goes into the world.
+     * Places the selected hotbar item into the empty cell next to the clicked face of {@code hit}.
+     * The item is consumed only when the block actually goes into the world. A torch takes its
+     * meta from the clicked face and is refused (item kept) on a bottom face or on a block that
+     * cannot hold it.
      */
-    private void placeSelected(Camera camera, int x, int y, int z) {
+    private void placeSelected(Camera camera, RayHit hit) {
+        int x = hit.adjX(), y = hit.adjY(), z = hit.adjZ();
         ItemStack stack = inventory.items[selectedSlot];
         if (stack == null) return;
         if (stack.type == Models.DOOR_ID) {
             if (placeDoor(camera, x, y, z)) inventory.consume(selectedSlot);
             return;
         }
-        // Torches go in as floor torches for now; Task 8 adds support rules and wall metas.
-        int meta = stack.type == Models.TORCH_ID ? Models.TORCH_FLOOR : 0;
+        int meta = 0;
+        if (stack.type == Models.TORCH_ID) {
+            meta = Torches.metaFor(hit.face());
+            if (meta < 0 || !Torches.canAttach(store, hit.x(), hit.y(), hit.z())) return;
+        }
         camera.bodyBox(bodyScratch);
         if (Placement.tryPlace(store, stack.type, meta, x, y, z, bodyScratch, pushScratch)) {
             inventory.consume(selectedSlot);
