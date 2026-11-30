@@ -16,6 +16,8 @@ import static org.lwjgl.opengl.GL11.glTexImage2D;
 import static org.lwjgl.opengl.GL11.glTexParameteri;
 import org.lwjgl.stb.STBImage;
 
+import voxelgame.core.Atlas;
+
 public class Texture {
     private int id;
     
@@ -23,15 +25,15 @@ public class Texture {
         id = glGenTextures();
         glBindTexture(GL_TEXTURE_2D, id);
 
-        int blockSize = 16;
-        int numSlots = 16;
-        int width = blockSize * numSlots;
-        int height = blockSize;    
+        int blockSize = Atlas.SLOT_PX;
+        int width = Atlas.WIDTH_PX;
+        int height = blockSize;
         ByteBuffer atlasBuffer = BufferUtils.createByteBuffer(width * height * 4);
 
         // Fill with black/transparent initially
         for (int i = 0; i < atlasBuffer.capacity(); i++) atlasBuffer.put(i, (byte)0);
 
+        // Index = atlas slot. Slot Atlas.SLOT_HUD (10) is the HUD's placeholder and must stay so.
         String[] textures = {
             "grass-top.png",    // 0
             "grass-side.png",   // 1
@@ -43,8 +45,16 @@ public class Texture {
             "cobblestone.png",       // 7
             "glass.png",        // 8
             "torch.png",        // 9
-            "placeholder.png"   // 10
+            "placeholder.png",  // 10 = Atlas.SLOT_HUD
+            "door.png",         // 11 = Atlas.SLOT_DOOR
+            "leaves.png"        // 12 = Atlas.SLOT_LEAVES
         };
+        if (!"placeholder.png".equals(textures[Atlas.SLOT_HUD])
+                || !"door.png".equals(textures[Atlas.SLOT_DOOR])
+                || !"leaves.png".equals(textures[Atlas.SLOT_LEAVES])
+                || textures.length > Atlas.SLOTS) {
+            throw new IllegalStateException("Texture list is out of step with voxelgame.core.Atlas");
+        }
 
         for (int i = 0; i < textures.length; i++) {
             loadToAtlas(textures[i], atlasBuffer, i, blockSize, width);

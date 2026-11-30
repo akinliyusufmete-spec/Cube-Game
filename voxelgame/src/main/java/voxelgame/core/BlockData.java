@@ -34,10 +34,10 @@ public class BlockData {
         register(3, "Oak Planks",  false, true, false, 5, 5, 5);
         register(4, "Cobblestone", false, true, false, 7, 7, 7);
         register(5, "Stone",       false, true, false, 6, 6, 6);
-        register(6, "Leaves",      true,  true, false, 10, 10, 10);
+        register(6, "Leaves",      true,  true, false, 12, 12, 12);
         register(7, "Glass",       true,  true, false, 8, 8, 8);
         register(8, "Torch",       true,  false, true, 9, 9, 9);
-        register(9, "Door",        true,  true,  false, 10, 10, 10);
+        register(9, "Door",        true,  true,  false, 11, 11, 11);
     }
 
     public static void register(int id, String name, boolean trans, boolean solid, boolean light, int s, int t, int b) {
